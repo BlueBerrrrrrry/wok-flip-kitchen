@@ -14,7 +14,7 @@
 系统黑体搭配宋体菜名，米色搪瓷、松绿色方砖、辣椒红开关。食材由画布实时着色。
 开局校准，倾锅，撒料，受热，关火后留有余温，装盘或重试。无传感器时可看自动演示。
 锅内食材随姿态在锅底滑动，撞边回弹。盐晶和葱圈从准星落下，按钮记录命中数。
-火力牵动蓝焰、气泡和受热速度。快速抬起手机上沿颠勺，回正接住，煎蛋可翻面，炒饭要接稳两次。
+火力牵动蓝焰、气泡和受热速度。斜向前送，向上回勾后回正接住，煎蛋可翻面，炒饭要接稳两次。
 -->
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
@@ -197,7 +197,7 @@ header{min-height:49px;padding-top:calc(7px + env(safe-area-inset-top));padding-
 <div id="intro">
 <nav id="quick" aria-label="直接选菜"></nav>
 <div id="goal"><svg><use href="#targetIcon"/></svg><span id="goalText"></span></div>
-<div id="instructions">双手握稳，快速轻抬手机上沿，再回正接住。</div>
+<div id="instructions">倾斜移菜。颠勺时斜向前送，再向上回勾。</div>
 <button id="start" class="primary"><svg><use href="#phone"/></svg><span>开启体感</span></button>
 <button id="demo" class="secondary"><svg><use href="#play"/></svg><span>先看演示</span></button>
 <p id="foot" hidden>手机浏览器开启体感后即可掌勺</p>
@@ -1238,15 +1238,15 @@ function wokHint(){
  if(dish===2){
    if(G.cook<.2)return [off?'开中火，把肉片煸出油':G.level===3?'换中火，慢慢煸出油':'煸到 20% 下豆瓣酱','off'];
    if(!G.paste)return seasonHint('paste');
-   if(G.valid===0)return ['轻挑再回正，颠匀豆瓣酱','phone'];
+   if(G.valid===0)return ['斜向前送，向上回勾颠匀酱','phone'];
    if(!G.garlic&&G.cook<.45)return [off?'开中火继续煸炒':'炒到 45% 再下蒜苗','off'];
    if(!G.garlic)return seasonHint('garlic');
-   if(G.valid===1)return ['再颠一次，炒香蒜苗','phone']
+   if(G.valid===1)return ['再前送、上勾，炒香蒜苗','phone']
  }else{
    if(!G.chili)return seasonHint('chili');
    if(G.valid<3){
     if(G.level!==3)return ['开大火，准备颠土豆丝','off'];
-    return [G.cook>.83?'快颠，接稳后立即关火':'大火颠勺，还差 '+(3-G.valid)+' 次','phone']
+    return [G.cook>.83?'快颠，接稳后立即关火':'前送再上勾，还差 '+(3-G.valid)+' 次','phone']
    }
    if(G.cook<.60)return [off?'开中火，继续炒到绿区':'等熟度接近绿区再关火','off'];
    if(!off&&!G.vinegar)return ['关火，准备淋醋','off'];
@@ -1278,37 +1278,116 @@ function wokAuto(t){
 }
 
 
-// Motion samples are processed once per sensor event. The animation may use many physics steps per event.
-const CATCH_RADIUS=82;
-let stroke=[];
-function clearStroke(){
- stroke=[];G.armed=false
+// Orientation steers the contents. Only a measured translation can lift them.
+let stroke=null, lastSample=-1, motionSeen=false;
+let polarity=1,gravity=9.81,calibrationSamples=0;
+function clearStroke(){stroke=null;lastSample=-1}
+function resetMotion(){
+ clearStroke();motionSeen=false;polarity=1;gravity=9.81;calibrationSamples=0
 }
-function flick(yaw,pitch,time,pitchRate){
- if(!G||!Number.isFinite(yaw)||!Number.isFinite(pitch))return;
- if(G.flight||G.rest>0||abs(yaw)>13||abs(pitch)>36||(!demo&&performance.now()-lockedAt<130)){
-   clearStroke();return
+function readTranslation(e){
+ if(!raw||demo||!(state==='cal'||state==='play'))return;
+ const good=v=>v&&Number.isFinite(v.y)&&Number.isFinite(v.z);
+ const linear=e.acceleration,full=e.accelerationIncludingGravity;
+ if(!good(linear)&&!good(full))return;
+ // Project onto horizontal forward, world up and lateral axes using the current
+ // phone attitude, not just its angle at calibration. The phone is held portrait.
+ const b=raw.y*Math.PI/180,g=raw.x*Math.PI/180;
+ const cb=cos(b),sb=sin(b),cg=cos(g),sg=sin(g);
+ function project(v){
+   const x=Number.isFinite(v.x)?v.x:0, z=v.z*cg-x*sg;
+   return [v.y*cb-z*sb, v.y*sb+z*cb, x*cg+v.z*sg]
  }
- if(abs(pitch)<4.5&&abs(yaw)<10)G.armed=true;
- if(!G.armed)return;
- if(stroke.length&&time<stroke[stroke.length-1].t)stroke=[];
- while(stroke.length>1&&stroke[1].t<time-170)stroke.shift();
- const s={t:time,x:yaw,y:pitch};
- stroke.push(s);
- if(stroke.length>36)stroke.shift();
- if(pitch<5.4)return;
- // A signed, short upward pitch stroke. Reject sideways shakes and a slow change of posture.
- for(let i=0;i<stroke.length-1;i++){
-   const a=stroke[i], rise=pitch-a.y, elapsed=clamp(time-a.t,48,175);
-   if(a.y>4.8||a.y< -7||rise<6.1||abs(yaw-a.x)>rise*.85+1)continue;
-   const speed=rise*1000/elapsed;
-   const boost=pitchRate>70&&rise>5.9;
-   if(speed<(boost?37:48))continue;
-   const energy=clamp((speed-46)/198+(boost?min(.14,pitchRate/1600):0),0,1);
-   launch(energy,yaw);
+ const total=good(full)?project(full):null,lin=good(linear)?project(linear):null;
+ if(total&&(state==='cal'||!calibrationSamples)){
+   const grav=total[1]-(lin?lin[1]:0);
+   if(abs(grav)>8.8&&abs(grav)<10.8){
+     polarity=Math.sign(grav);
+     gravity+=(abs(grav)-gravity)/(++calibrationSamples)
+   }
+ }
+ motionSeen=true;
+ if(state!=='play')return;
+ const t=Number.isFinite(e.timeStamp)&&e.timeStamp>0?e.timeStamp:performance.now();
+ const now=performance.now();
+ if(now-lockedAt<130||abs(raw.y)>83||abs(raw.x)>60){clearStroke();return}
+ // Prefer OS linear acceleration. If only raw acceleration exists, subtract
+ // gravity in the upright frame. Rotating gravity alone cannot supply a lift.
+ let [forward,up,lateral]=lin||total;
+ forward*=polarity;up=up*polarity-(lin?0:gravity);lateral*=polarity;
+ // Filter tiny residuals as a vector. A real downward push can have the
+ // same total magnitude as gravity, and must count against the following lift.
+ if(!lin&&hypot(forward,up,lateral)<.16){forward=up=lateral=0}
+ hookMotion(forward,up,lateral,t,raw.x-base.x)
+}
+function hookMotion(forward,up,lateral,t,bank=0){
+ if(![forward,up,lateral,t].every(Number.isFinite)||G.flight||G.rest>0||state!=='play'){
+    clearStroke();return
+ }
+ const gap=t-lastSample;
+ if(lastSample<0||gap>115||gap<0){stroke=null;lastSample=t;return}
+ if(gap<2)return;
+ lastSample=t;
+ const dt=gap/1000;
+ if(stroke&&t-stroke.start>730)stroke=null;
+ if(!stroke){
+   // An outward push must lead. A vertical bounce, a side shake or a hard tap cannot arm a toss.
+   if(forward<.78||abs(lateral)>forward*1.65||up>forward*.85||up< -forward*2.5)return;
+   stroke={start:t-gap,stage:0,f:0,u:0,l:0,v:0,w:0,side:0,dist:0,z:0,
+    furthest:0,low:0,peak:0,minW:0,peakLift:0,push:0,rise:0,back:0,slant:false}
+ }
+ const a=stroke,age=t-a.start,blend=1-Math.exp(-dt/.018);
+ a.f+=(clamp(forward,-14,14)-a.f)*blend;
+ a.u+=(clamp(up,-14,14)-a.u)*blend;
+ a.l+=(clamp(lateral,-14,14)-a.l)*blend;
+ const v0=a.v,w0=a.w;
+ a.v+=a.f*dt;a.w+=a.u*dt;a.side+=a.l*dt;
+ a.dist+=(v0+a.v)*.5*dt;a.z+=(w0+a.w)*.5*dt;
+ a.peak=max(a.peak,a.v);a.furthest=max(a.furthest,a.dist);
+ a.low=min(a.low,a.z);a.minW=min(a.minW,a.w);
+ if(a.f>.47)a.push+=dt;
+ if(a.v>0&&(a.minW<-.021||abs(a.side)>.033))a.slant=true;
+ if(!a.stage){
+   if(age>325||a.v<-.06||a.w>.23&&a.w>a.peak*1.25){stroke=null;return}
+   if(a.push>=.035&&a.peak>=.105&&a.dist>=.007&&abs(a.side)<a.peak*1.5){
+      a.stage=1;a.sent=t
+   }
    return
  }
+ if(a.u>.56)a.rise+=dt;
+ if(a.f<-.55)a.back+=dt;
+ a.peakLift=max(a.peakLift,a.w);
+ if(a.stage===1&&a.w>.046&&a.w-a.minW>.10&&a.rise>=.028&&a.z-a.low>.0025)a.stage=2;
+ // Require travel back towards the cook, not just the deceleration at the end of a push.
+ if(a.stage===2&&a.slant&&a.furthest>=.012&&age>=115&&a.back>=.036&&
+    a.v<-.055&&a.furthest-a.dist>.0025&&a.peakLift>.072&&a.z-a.low>=.004&&
+    a.w>-.035&&abs(a.side)<max(.26,a.peak*1.65)){
+   const power=clamp((a.peak*.55+(a.peakLift-a.minW)*.45-.085)/1.16,.06,1);
+   launch(power,clamp(bank,-12,12));
+   return
+ }
+ if(a.dist<-.055||a.w<-.95||a.z-a.low>.22)stroke=null
 }
+function demoStroke(t){
+ let f=0,u=0;
+ for(const at of current().strokes){
+   const d=t-at+.22;
+   if(d<0||d>.45)continue;
+   if(d<.13){f=3.2;u=-1.3}
+   else if(d<.31){f=-4.8;u=3.25}
+   else{f=3.2;u=-2.97}
+ }
+ hookMotion(f,u,0,t*1000)
+}
+function strokeGuide(){
+ if(state!=='play')return;
+ if(demo){txt('modeText','自动演示');return}
+ const phase=stroke?.stage;
+ txt('modeText',!motionSeen?'等候运动数据':G.flight?'回正接菜':phase===2?'往回勾':phase===1?'已前送 · 向上回勾':'体感已连接')
+}
+
+// Motion samples are processed once per sensor event. The animation may use many physics steps per event.
+const CATCH_RADIUS=82;
 function launch(power,bank){
  if(G.flight||G.rest>0)return;
  clearStroke();el('flash').className='';
@@ -1345,7 +1424,7 @@ function moveFlight(dt){
    G.flight={p:0,duration:.32,power:.08,x:G.x,y:G.y,originAngle:G.angle,
     tx:G.x*61/r,ty:G.y*61/r,dx:0,dy:0,roll:-f.roll,bounce:true};
    G.panX=G.panY=0;
-   flash(f.power>.88?'力道太大，轻挑就行':'碰到锅沿了，回正再接',true,1.25);sync();return
+   flash(f.power>.88?'力道太大，动作小一点':'碰到锅沿了，回正再接',true,1.25);sync();return
  }
  if(!f.bounce){
    flash(creditedCatch(f),false,1.04);
@@ -1514,13 +1593,13 @@ function placeDish(c,a,tm){
 const phone=!!(navigator.maxTouchPoints&&(/Android|iPhone|iPod|Mobile/i.test(navigator.userAgent)||matchMedia('(pointer:coarse)').matches&&min(screen.height,screen.width)<600));
 const dishes=recipes.map(r=>r.name), fireKeys=Array.from(document.querySelectorAll('#heat button'));
 let dish=max(0,recipes.findIndex(r=>r.id===new URLSearchParams(location.search).get('dish'))),state='menu',demo=false,resumePlay=false,clock=0,lastTime=0,lockedAt=0,waitId=0,toastEnd=0;
-let raw=null,base=null,spin=0,spinTime=0,tipRate=0,token=0;
+let raw=null,base=null,spin=0,spinTime=0,token=0;
 function detach(){
  window.removeEventListener('deviceorientation',readPosition);
- window.removeEventListener('devicemotion',readSpin)
+ window.removeEventListener('devicemotion',readSpin);clearStroke()
 }
 const fresh=()=>({x:-67,y:13,vx:0,vy:0,ax:0,ay:0,cook:0,salt:0,onion:0,paste:0,garlic:0,chili:0,vinegar:0,valid:0,heat:0,level:0,angle:-.18,mix:0,dust:0,kind:'salt',time:0,
- sides:[0,0],face:0,saltedFace:0,flight:null,landing:0,rest:0,panX:0,panY:0,strikes:0,misses:0,armed:false,spill:null});
+ sides:[0,0],face:0,saltedFace:0,flight:null,landing:0,rest:0,panX:0,panY:0,strikes:0,misses:0,spill:null});
 let G=fresh();
 const aim=()=>hypot(G.x,G.y)<=53;
 function txt(id,v){const e=el(id);if(e.textContent!==v)e.textContent=v}
@@ -1564,16 +1643,13 @@ function problem(msg){
 }
 function readPosition(e){
  if(!Number.isFinite(e.gamma)||!Number.isFinite(e.beta))return;
- raw={x:e.gamma,y:e.beta};
- if(state==='play'&&!demo&&base){
-   const now=performance.now();
-   flick(raw.x-base.x,raw.y-base.y,now,now-spinTime<125?tipRate:0)
- }
+ raw={x:e.gamma,y:e.beta}
 }
 function readSpin(e){
- let r=e.rotationRate;
+ readTranslation(e);
+ const r=e.rotationRate;
  if(r&&[r.beta,r.gamma,r.alpha].some(Number.isFinite)){
-  spin=hypot(r.beta||0,r.gamma||0,r.alpha||0);spinTime=performance.now();tipRate=r.beta||0;
+  spin=hypot(r.beta||0,r.gamma||0,r.alpha||0);spinTime=performance.now();
  }
 }
 function isWide(){return innerWidth>innerHeight&&matchMedia('(pointer:coarse)').matches}
@@ -1583,7 +1659,7 @@ async function calibrate(resume){
  const current=++token;resumePlay=resume;state='cal';clearTimeout(waitId);el('flash').className='';
  if(!window.isSecureContext){problem('请在手机浏览器中通过 HTTPS 打开。普通局域网网址可能无法读取体感。');return}
  if(!window.DeviceOrientationEvent){problem('当前浏览器没有提供方向数据。请换用手机的 Safari 或 Chrome 打开页面。');return}
- dialog('体感校准','双手竖握，保持自然','将屏幕朝上，略朝自己倾斜。\n握稳片刻，记下此时的锅面。');
+ dialog('体感校准','双手竖握，保持自然','屏幕朝上，双手握稳手机。\n握稳片刻，记下此时的锅面。');
  try{
   const orient=window.DeviceOrientationEvent,motion=window.DeviceMotionEvent;
   const a=typeof orient.requestPermission==='function'?orient.requestPermission():Promise.resolve('granted');
@@ -1594,7 +1670,7 @@ async function calibrate(resume){
  }catch{
   if(current===token)problem('请允许浏览器访问「运动与方向」，然后重试。也可以先看演示。');return
  }
- raw=null;spin=0;spinTime=0;tipRate=0;
+ raw=null;spin=0;spinTime=0;resetMotion();
  window.addEventListener('deviceorientation',readPosition);window.addEventListener('devicemotion',readSpin);
  const since=performance.now();let stable=null,stableAt=0;
  function sample(){
@@ -1620,7 +1696,7 @@ function begin(auto,resume){
  ++token;clearTimeout(waitId);demo=auto;state='play';resumePlay=false;
  if(!resume)G=fresh();else G.vx=G.vy=G.ax=G.ay=0;
  clearStroke();lockedAt=-1000;
- if(!G.flight)flick(0,0,demo?0:performance.now(),0);
+
  el('menu').hidden=el('intro').hidden=el('shade').hidden=true;
  el('panel').hidden=el('hud').hidden=false;
  txt('modeText',auto?'自动演示':'体感已连接');txt('dishName',dishes[dish]);
@@ -1628,7 +1704,8 @@ function begin(auto,resume){
  setIngredients();
  document.querySelectorAll('#panel button').forEach(b=>b.disabled=auto);
  el('flash').className='';lastTime=performance.now();sync();fit();
- if(resume)flash('已校准，继续掌勺')
+ if(!auto&&!motionSeen)flash('尚未收到加速度，暂时只能倾锅',true,2);
+ else if(resume)flash('已校准，继续掌勺')
 }
 function pause(){
  if(state!=='play')return;
@@ -1688,7 +1765,7 @@ function sync(){
  el('meterLabel').style.color=tooHot?'#ad3219':'#1b6451';
  el('marker').style.left=Math.min(100,G.cook/1.08*100)+'%';
  const flying=!!G.flight;
- drawSteps();
+ drawSteps();strokeGuide();
  txt('dishName',dish?current().short+' · 颠勺 '+min(current().tosses,credit())+'/'+current().tosses:dishes[0]+' · '+(G.mix?'翻面 '+G.mix:'单面'));
  el('faces').hidden=!!dish;el('stage').classList.toggle('air',flying);
  if(!dish){
@@ -1717,8 +1794,8 @@ function sync(){
   }
  }
  else if(off&&G.cook<.72){msg=G.heat>.25&&G.cook>.63?'等余温升到绿区':G.cook>.52?'点小火，再加热一点':'点左侧中火加热';icon='off'}
- else if(dish&&G.mix<2){msg=G.mix?'再轻挑一次，回正接住':'快抬手机上沿，再回正接住'}
- else if(!dish&&!off&&!G.mix&&G.cook>.23&&G.cook<.62){msg='想翻面？轻挑手机上沿再回正'}
+ else if(dish&&G.mix<2){msg=G.mix?'再向前送一次，向上回勾':'斜向前送，再向上回勾'}
+ else if(!dish&&!off&&!G.mix&&G.cook>.23&&G.cook<.62){msg='翻面时斜向前送，再向上回勾'}
  else if(!dish&&!off&&G.mix&&G.cook<.62){msg=G.face?'正在煎蛋黄面，可再颠一次翻回':'蛋黄朝上，留意总熟度'}
  else if(off&&done){msg=tooHot?'快出锅！':'火候正好，趁热出锅';icon='logo'}
  else{msg=G.level===3?'升温很快，可以换小火':'熟度快到绿区时关火';icon='logo'}
@@ -1728,12 +1805,13 @@ function sync(){
    if(off)msg=serve?'关火，利用余温收尾':'左手选火力，右手管调料';
    else if(!G.salt)msg='轻倾手机，让食材滑到锅心';
    else if(dish&&!G.onion)msg='对准后，各撒一撮盐和葱花';
-   else if(dish&&G.mix<2)msg='轻挑手机上沿，回正接住米饭';
-   else if(!dish&&!G.mix&&G.cook>.18)msg='轻挑手机上沿，准备翻面';
+   else if(dish&&G.mix<2)msg='斜向前送，向上回勾颠起米饭';
+   else if(!dish&&!G.mix&&G.cook>.18)msg='斜向前送，向上回勾翻面';
    else if(!dish&&G.mix&&G.cook<.62)msg='接住了，继续煎蛋黄面';
    else msg='熟度接近绿区时，提前关火'
  }
  if(demo&&dish>=2){icon='play';msg=msg.replace('对准了，点右侧','对准锅心，')}
+ if(!demo&&!motionSeen&&G.time>2&&dish&&allAdded()&&credit()<current().tosses){msg='缺少加速度，请检查运动权限';icon='phone'}
  if(flying){msg=catchHint();icon='targetIcon'}
  txt('hintText',msg);
  const u=el('coachIcon').firstElementChild;if(u.getAttribute('href')!=='#'+icon)u.setAttribute('href','#'+icon);
@@ -1766,16 +1844,11 @@ function autoPilot(){
  else if(t>2.15&&!G.salt&&aim())add('salt');
  if(dish===1&&t>3.55&&!G.onion&&aim())add('onion');
  let x=t<.75?-67:0;
- // Feed the demo the same pitch strokes a player would make, including recovery.
- let pitch=0;
- for(const at of current().strokes){
-   const u=t-at;
-   if(u>=0&&u<.31)pitch=12*(u<.122?u/.122:1-(u-.122)/.188)
- }
- flick(0,pitch,t*1000,pitch>1?98:0);
+ // Demonstrations go through the same translation detector as live cooking.
+ demoStroke(t);
  if(G.level&&G.cook>=.71)heat(0);
  if(!G.level&&G.cook>.73&&G.heat<.14&&objectives())finish();
- if(G.flight||pitch>0)return [0,pitch/15];
+ if(G.flight)return [0,0];
  return [clamp((x-G.x)*.025-G.vx*.004,-.82,.82),clamp(-G.y*.025-G.vy*.004,-.5,.5)]
 }
 function controls(){
@@ -1802,11 +1875,8 @@ function tick(dt){
    if(G.flight){G.panX=G.flight.dx*.38;G.panY=G.flight.dy*.38}
    return
  }
- // Some phones stop emitting samples while the grip is steady.
- if(!demo&&!G.armed&&G.rest<=0&&abs(raw.y-base.y)<4.5&&abs(raw.x-base.x)<10&&performance.now()-lockedAt>135){
-   flick(raw.x-base.x,raw.y-base.y,performance.now(),0)
- }
- G.panX*=1-f;G.panY*=1-f;
+ const sending=stroke&&stroke.stage?clamp(stroke.dist*170,0,19):0;
+ G.panX*=1-f;G.panY+=(-sending-G.panY)*f;
  G.vx+=(G.ax*1480-6.8*G.vx)*dt;G.vy+=(G.ay*1480-6.8*G.vy)*dt;
  G.x+=G.vx*dt;G.y+=G.vy*dt;
  const dist=hypot(G.x,G.y);
